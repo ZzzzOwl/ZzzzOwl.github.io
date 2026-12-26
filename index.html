@@ -1,0 +1,1680 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>匿名加密漂流瓶</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+    .fade-in {
+      animation: fadeIn 0.22s ease-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Ocean scene & waves */
+    .ocean-bg {
+      background: linear-gradient(180deg, #eff8ff 0%, #dbeafe 38%, #bae6fd 70%, #7dd3fc 100%);
+    }
+    @keyframes driftWave {
+      0% { transform: translateX(0); }
+      50% { transform: translateX(-3%); }
+      100% { transform: translateX(0); }
+    }
+    .wave-layer-1 {
+      animation: driftWave 9s ease-in-out infinite;
+    }
+    .wave-layer-2 {
+      animation: driftWave 13s ease-in-out infinite reverse;
+    }
+
+    /* Gentle vertical bobbing inside horizontal drift slot */
+    @keyframes bobGentle {
+      0%, 100% { transform: translateY(-4px) rotate(-4deg); }
+      50% { transform: translateY(5px) rotate(4deg); }
+    }
+    .bottle-bob {
+      animation: bobGentle 4.2s ease-in-out infinite;
+    }
+    .drift-paused .bottle-bob {
+      animation-play-state: paused;
+    }
+
+    /* Glowing halo for unlocked bottles */
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(14, 165, 233, 0.35), 0 8px 18px -4px rgba(14, 165, 233, 0.25); }
+      50% { box-shadow: 0 0 0 10px rgba(14, 165, 233, 0), 0 10px 22px -2px rgba(245, 158, 11, 0.35); }
+    }
+    .bottle-halo {
+      animation: pulseGlow 2.8s ease-in-out infinite;
+    }
+    .bottle-unlocked:hover .bottle-inner {
+      transform: scale(1.09) translateY(-4px);
+    }
+
+    /* Modal cork-pop & paper unfold */
+    @keyframes paperUnfold {
+      0% { opacity: 0; transform: translateY(18px) scale(0.94); }
+      60% { opacity: 1; transform: translateY(-3px) scale(1.01); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .paper-unfold {
+      animation: paperUnfold 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    /* Toss bottle into sea overlay */
+    @keyframes tossArc {
+      0% { opacity: 0; transform: translate(-70px, 45px) scale(0.9) rotate(-35deg); }
+      35% { opacity: 1; transform: translate(0px, -40px) scale(1.05) rotate(120deg); }
+      75% { opacity: 1; transform: translate(65px, 28px) scale(0.75) rotate(260deg); }
+      100% { opacity: 0; transform: translate(85px, 46px) scale(0.45) rotate(320deg); }
+    }
+    .toss-anim {
+      animation: tossArc 0.85s ease-in-out forwards;
+    }
+
+    /* Horizontal drift node */
+    .drift-node {
+      position: absolute;
+      left: 0;
+      will-change: transform;
+      user-select: none;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen antialiased">
+  <div class="max-w-4xl mx-auto px-4 py-4 sm:py-6">
+    <!-- Minimal Header -->
+    <header class="mb-3.5 flex flex-wrap items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center shadow-sm">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3v2.25m4.5-2.25v2.25M9 5.25h6l.75 3.25c.65 2.7.75 5.45.25 8.15a3.5 3.5 0 01-3.44 2.85H11.44a3.5 3.5 0 01-3.44-2.85c-.5-2.7-.4-5.45.25-8.15L9 5.25z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8.5 13.5c1.2-.8 2.4-.8 3.5 0s2.3.8 3.5 0" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-semibold tracking-tight text-slate-900 leading-tight">匿名加密漂流瓶</h1>
+          <p class="text-[11px] text-slate-500">本地 AES-GCM 加密 · 视差横漂 · 按批懒解密</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <div id="cloudStatusBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-medium">
+          <span id="cloudStatusDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span id="cloudStatusText">正在连接...</span>
+        </div>
+        <button
+          id="refreshBtn"
+          type="button"
+          class="px-2.5 py-1 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-600 hover:text-slate-900 transition"
+          title="从云端重新拉取最新漂流瓶"
+        >
+          刷新
+        </button>
+      </div>
+    </header>
+
+    <!-- Error / Setup Hint Banner -->
+    <div id="cloudErrorBanner" class="hidden mb-3.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 leading-relaxed">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <span id="cloudErrorText">暂未连接到云端接口。如果你还没把 Worker 代码粘贴并部署到 Cloudflare，请先部署后重试。</span>
+        <button id="retryFetchBtn" type="button" class="self-start sm:self-auto shrink-0 px-3 py-1 rounded-lg bg-amber-200/80 hover:bg-amber-300/80 text-amber-950 font-medium transition">
+          重试连接
+        </button>
+      </div>
+    </div>
+
+    <!-- HERO: Drift Ocean Viewport (Top & Center) -->
+    <section
+      id="seaView"
+      class="relative overflow-hidden rounded-3xl border border-sky-200 ocean-bg min-h-[430px] sm:min-h-[450px] flex flex-col shadow-sm mb-4 select-none"
+    >
+      <!-- Top Overlay Bar inside Ocean -->
+      <div class="relative z-20 flex flex-wrap items-center justify-between gap-2 px-3.5 sm:px-5 pt-3.5">
+        <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/75 backdrop-blur-sm border border-sky-100">
+            <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+            发光可开
+          </span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/60 backdrop-blur-sm border border-sky-100">
+            <span class="w-2 h-2 rounded-full bg-slate-400/80"></span>
+            已锁
+          </span>
+          <span id="seaHintText" class="px-2 py-0.5 rounded-full bg-sky-900/10 text-sky-900 font-medium">
+            共 0 个
+          </span>
+        </div>
+
+        <div class="inline-flex items-center gap-1.5 bg-white/75 backdrop-blur-sm border border-sky-100 rounded-full p-0.5 text-[11px]">
+          <button type="button" data-sort="random" class="sort-btn px-2.5 py-1 rounded-full font-medium bg-sky-600 text-white transition">随机</button>
+          <button type="button" data-sort="newest" class="sort-btn px-2.5 py-1 rounded-full font-medium text-slate-600 hover:text-slate-900 transition">最新</button>
+          <button type="button" data-sort="oldest" class="sort-btn px-2.5 py-1 rounded-full font-medium text-slate-600 hover:text-slate-900 transition">最早</button>
+        </div>
+      </div>
+
+      <!-- Subtle pause indicator anchored safely above bottom dock -->
+      <div
+        id="pauseBadge"
+        class="pointer-events-none opacity-0 transition-opacity duration-150 absolute bottom-14 left-1/2 -translate-x-1/2 z-30 px-2.5 py-0.5 rounded-full bg-slate-900/65 text-white text-[10px] font-medium shadow-sm whitespace-nowrap"
+      >
+        已暂停漂流
+      </div>
+
+      <!-- Parallax Lanes Stage (fixed pixel lane spacing prevents any vertical overlap) -->
+      <div id="oceanStage" class="relative z-10 w-full h-[296px] mt-2 mb-12 overflow-hidden shrink-0">
+        <div class="pointer-events-none absolute inset-x-0 top-[96px] h-px bg-sky-400/20"></div>
+        <div class="pointer-events-none absolute inset-x-0 top-[194px] h-px bg-sky-500/20"></div>
+      </div>
+
+      <!-- Empty State inside Ocean -->
+      <div
+        id="oceanEmptyState"
+        class="hidden absolute inset-0 z-10 flex flex-col items-center justify-center text-center px-6 pointer-events-none"
+      >
+        <p class="text-sm font-medium text-sky-900/80 mb-1">海面还很安静</p>
+        <p class="text-xs text-sky-800/60">在下方输入密钥并写一句话，扔出第一个漂流瓶吧。</p>
+      </div>
+
+      <!-- Bottom Action Dock inside Ocean -->
+      <div class="absolute bottom-3 inset-x-3.5 sm:inset-x-5 z-20 flex flex-wrap items-center justify-between gap-2">
+        <button
+          id="nextBatchBtn"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 hover:bg-white backdrop-blur-sm border border-sky-200 text-sky-900 text-xs font-medium shadow-sm active:scale-[0.98] transition"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+          换一批海域
+        </button>
+
+        <div class="flex items-center gap-1.5">
+          <button
+            id="randomFishBtn"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium shadow-sm active:scale-[0.98] transition"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
+            </svg>
+            随机捞一个
+          </button>
+          <button
+            id="deepSearchBtn"
+            type="button"
+            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-900/80 hover:bg-slate-900 text-white text-xs font-medium shadow-sm active:scale-[0.98] transition backdrop-blur-sm"
+            title="按随机顺序逐条试解，撞到第一条可开的瓶子立刻拆封"
+          >
+            <span id="deepSearchLabel">全海域打捞</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Toss animation overlay -->
+      <div id="tossOverlay" class="pointer-events-none hidden absolute inset-0 z-30 flex items-center justify-center">
+        <div class="toss-anim">
+          <svg class="w-12 h-12 text-amber-500 drop-shadow-md" viewBox="0 0 64 64" fill="none">
+            <rect x="26" y="4" width="12" height="8" rx="2" fill="#b45309"/>
+            <path d="M25 12h14v8l9 13v21a6 6 0 01-6 6H22a6 6 0 01-6-6V33l9-13v-8z" fill="#fef3c7" stroke="#d97706" stroke-width="2.5"/>
+            <rect x="23" y="34" width="18" height="14" rx="2" fill="#ffffff" stroke="#f59e0b" stroke-width="1.5"/>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Decorative Waves at Bottom -->
+      <svg class="wave-layer-1 pointer-events-none absolute -bottom-1 -left-[5%] w-[112%] h-14 text-sky-400/35" viewBox="0 0 1200 120" preserveAspectRatio="none">
+        <path d="M0,60 C150,110 350,10 600,60 C850,110 1050,20 1200,60 L1200,120 L0,120 Z" fill="currentColor"></path>
+      </svg>
+      <svg class="wave-layer-2 pointer-events-none absolute -bottom-1 -left-[5%] w-[112%] h-10 text-sky-500/25" viewBox="0 0 1200 120" preserveAspectRatio="none">
+        <path d="M0,45 C220,10 420,95 660,50 C900,10 1060,80 1200,45 L1200,120 L0,120 Z" fill="currentColor"></path>
+      </svg>
+    </section>
+
+    <!-- Compact Key Configuration Bar (Directly below ocean) -->
+    <section class="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 shadow-sm mb-4">
+      <div class="flex flex-col sm:flex-row sm:items-center gap-2.5">
+        <div class="relative flex-1">
+          <input
+            id="passphraseInput"
+            type="password"
+            value=""
+            placeholder="输入你的密钥（仅在本地加解密，点应用立即点亮海面）"
+            class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 pr-14 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/15 transition"
+          />
+          <button
+            id="toggleKeyBtn"
+            type="button"
+            class="absolute right-2.5 top-1/2 -translate-y-1/2 px-2 py-1 text-xs text-slate-500 hover:text-slate-800 font-medium"
+          >
+            显示
+          </button>
+        </div>
+        <div class="flex items-center gap-2">
+          <button
+            id="unlockBtn"
+            type="button"
+            class="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 active:scale-[0.98] transition whitespace-nowrap"
+          >
+            应用密钥
+          </button>
+          <button
+            id="clearKeyBtn"
+            type="button"
+            class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition whitespace-nowrap"
+          >
+            锁定
+          </button>
+        </div>
+      </div>
+      <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <p id="keyStatusText" class="text-[11px] text-slate-500">
+          薛定谔的解密：仅解密飘进当前海面的这一批，已解密结果会暂存在当前页面内存里。
+        </p>
+        <span id="keyBadgeChip" class="hidden inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-700">
+          <span id="keyBadgeDot" class="w-2 h-2 rounded-full bg-sky-500"></span>
+          <span id="keyBadgeLabel" class="mono"></span>
+        </span>
+      </div>
+    </section>
+
+    <!-- Composer Card -->
+    <section class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm mb-5">
+      <form id="noteForm" class="space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <label for="messageInput" class="text-sm font-medium text-slate-900">封入一个新的漂流瓶</label>
+          <span class="text-xs text-slate-400">
+            编号：<span id="nextIdPreview" class="mono font-medium text-slate-600">----</span> · <span id="charCount">0 字</span>
+          </span>
+        </div>
+        <div class="flex items-center gap-2">
+          <label for="authorInput" class="text-xs text-slate-500 shrink-0">署名（可选）</label>
+          <input
+            id="authorInput"
+            type="text"
+            maxlength="24"
+            placeholder="默认「匿名用户」，将与正文一起加密"
+            class="w-full sm:w-64 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:bg-white focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/15 transition"
+          />
+        </div>
+        <textarea
+          id="messageInput"
+          rows="2"
+          placeholder="写下要留存的话... 加密仅在本地完成，抛入海面后云端只保存编号、时间戳与密文。"
+          class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/15 resize-y transition"
+        ></textarea>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <span class="text-[11px] text-slate-500">悬停或按住海面可暂停漂流 · 仅追加写入，无法从网页清空。</span>
+          <button
+            id="submitBtn"
+            type="submit"
+            class="inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-xl bg-sky-600 text-white text-sm font-medium hover:bg-sky-700 active:scale-[0.98] transition shadow-sm"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+            </svg>
+            加密并扔出漂流瓶
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Bottom Auxiliary Tabs (Timeline / Raw JSON) -->
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-3.5">
+      <div class="inline-flex p-1 rounded-xl bg-slate-200/70">
+        <button
+          id="tabNotes"
+          type="button"
+          class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-white text-slate-900 shadow-sm transition"
+        >
+          消息时间线 (<span id="timelineCountBadge">0</span>)
+        </button>
+        <button
+          id="tabCloud"
+          type="button"
+          class="px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition"
+        >
+          云端原始 JSON
+        </button>
+      </div>
+
+      <label
+        id="notesFilterWrap"
+        class="inline-flex items-center gap-2 cursor-pointer select-none px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition shadow-sm"
+      >
+        <input
+          id="onlyDecryptedToggle"
+          type="checkbox"
+          class="w-3.5 h-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500 accent-sky-600"
+        />
+        <span>只看已解密</span>
+      </label>
+    </div>
+
+    <!-- Timeline View (Lazy batch decryption) -->
+    <main id="notesView" class="space-y-3"></main>
+    <div id="timelineLoadMoreWrap" class="hidden mt-4 text-center">
+      <button
+        id="timelineLoadMoreBtn"
+        type="button"
+        class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 shadow-sm transition"
+      >
+        加载并解密下一批
+      </button>
+    </div>
+
+    <!-- Cloud JSON View -->
+    <section id="cloudView" class="hidden">
+      <div class="bg-slate-900 text-slate-100 rounded-2xl p-4 sm:p-5 shadow-sm">
+        <div class="flex items-center justify-between gap-2 mb-3 pb-3 border-b border-slate-800">
+          <div>
+            <h2 class="text-sm font-medium text-white">云端 D1 返回的原始 JSON</h2>
+            <p class="mono text-[11px] text-slate-400 break-all">GET https://bottle-api.se1996cret.workers.dev/bottles</p>
+          </div>
+          <button
+            id="copyJsonBtn"
+            type="button"
+            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-100 transition whitespace-nowrap"
+          >
+            复制 JSON
+          </button>
+        </div>
+        <pre id="rawJsonPre" class="mono text-xs leading-relaxed text-emerald-300 overflow-x-auto max-h-96 whitespace-pre-wrap break-all"></pre>
+      </div>
+    </section>
+
+    <!-- Subtle Footer -->
+    <footer class="mt-8 pt-4 border-t border-slate-200 text-center text-xs text-slate-400">
+      Web Crypto API (PBKDF2 + AES-256-GCM) · 云端存储：Cloudflare Worker + D1（仅追加）
+    </footer>
+  </div>
+
+  <!-- Bottle Open Modal (Paper Unfold) -->
+  <div id="bottleModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-sm">
+    <div class="paper-unfold w-full max-w-md bg-[#fffdf7] border border-amber-200 rounded-3xl shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between px-5 py-4 bg-amber-50/90 border-b border-amber-100">
+        <div class="flex items-center gap-2.5">
+          <span class="mono text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-200/70 text-amber-900" id="modalBottleId">2612-AAAA</span>
+          <span class="text-xs font-medium text-amber-800">漂流瓶已拆封</span>
+        </div>
+        <button id="closeModalBtn" type="button" class="w-8 h-8 rounded-full hover:bg-amber-200/60 flex items-center justify-center text-amber-900 transition" aria-label="关闭">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-5 sm:p-6">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="inline-flex items-center gap-1.5 text-xs font-medium text-amber-900">
+            <span id="modalAuthor">匿名用户</span>
+            <span id="modalKeyTag" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-100/80 text-[10px] font-medium text-amber-800 mono"></span>
+          </div>
+          <time id="modalTime" class="mono text-xs text-slate-400"></time>
+        </div>
+        <div id="modalPlainText" class="text-[15px] text-slate-900 leading-relaxed whitespace-pre-wrap break-words min-h-[72px]"></div>
+
+        <div class="mt-5 pt-4 border-t border-amber-100">
+          <button id="modalToggleCipherBtn" type="button" class="text-xs text-slate-500 hover:text-slate-800 font-medium transition">
+            查看原始密文 JSON
+          </button>
+          <pre id="modalCipherPre" class="hidden mt-2.5 mono text-[11px] leading-relaxed bg-slate-900 text-emerald-300 rounded-xl p-3 overflow-x-auto max-h-44 whitespace-pre-wrap break-all"></pre>
+        </div>
+
+        <div class="mt-5 flex justify-end gap-2">
+          <button id="modalCopyBtn" type="button" class="px-3.5 py-2 rounded-xl border border-amber-200 bg-white text-xs font-medium text-slate-700 hover:bg-amber-50 transition">
+            复制内容
+          </button>
+          <button id="modalPutBackBtn" type="button" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition">
+            放回海面
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div
+    id="toast"
+    class="fixed bottom-5 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-lg opacity-0 pointer-events-none transition-all duration-200 z-50"
+  ></div>
+
+  <script>
+    const API_BASE = 'https://bottle-api.se1996cret.workers.dev';
+    const ID_ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ'; // 30 unambiguous chars
+    const CODENAMES = ['海风', '潮汐', '浪花', '灯塔', '琥珀', '星辰', '珊瑚', '礁石', '风帆', '白鸥', '深蓝', '浮光'];
+    const BADGE_COLORS = ['#0ea5e9', '#f59e0b', '#10b981', '#8b5cf6', '#f43f5e', '#14b8a6', '#6366f1', '#ec4899'];
+    const BOTTLE_EMOJIS = ['🐚', '🌊', '⚓', '🫧', '🐠', '🪸', '⛵', '🌙', '⭐', '🪐', '🦭', '🏝️'];
+    let displayIdMap = new Map(); // internal rec.id -> "MMDD-0001🐚"
+
+    function formatMmDd(isoString) {
+      const d = new Date(isoString);
+      if (isNaN(d.getTime())) return '0000';
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      return `${mm}${dd}`;
+    }
+
+    function rebuildDisplayIdMap() {
+      displayIdMap.clear();
+      const sorted = [...records].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+      const dayCounters = new Map();   // "YYYY-MM-DD" -> count
+      const dayUsedEmojis = new Map(); // "YYYY-MM-DD" -> Set(emoji)
+
+      for (const rec of sorted) {
+        const d = new Date(rec.createdAt);
+        const dayKey = isNaN(d.getTime())
+          ? '0000-00-00'
+          : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const mmdd = formatMmDd(rec.createdAt);
+
+        const nextSeq = (dayCounters.get(dayKey) || 0) + 1;
+        dayCounters.set(dayKey, nextSeq);
+        const seqStr = String(nextSeq).padStart(4, '0');
+
+        let used = dayUsedEmojis.get(dayKey);
+        if (!used) {
+          used = new Set();
+          dayUsedEmojis.set(dayKey, used);
+        }
+        // Deterministically pick an emoji from the 12, avoiding ones already used on the same day
+        const startIdx = simpleHash(rec.id || `${dayKey}-${seqStr}`) % BOTTLE_EMOJIS.length;
+        let chosen = BOTTLE_EMOJIS[startIdx];
+        if (used.size < BOTTLE_EMOJIS.length) {
+          for (let offset = 0; offset < BOTTLE_EMOJIS.length; offset++) {
+            const candidate = BOTTLE_EMOJIS[(startIdx + offset) % BOTTLE_EMOJIS.length];
+            if (!used.has(candidate)) {
+              chosen = candidate;
+              break;
+            }
+          }
+        }
+        used.add(chosen);
+        displayIdMap.set(rec.id, `${mmdd}-${seqStr}${chosen}`);
+      }
+    }
+
+    function getDisplayId(rec) {
+      if (!rec) return '----';
+      return displayIdMap.get(rec.id) || rec.id;
+    }
+
+    function getNextDisplayIdPreview() {
+      const now = new Date();
+      const dayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const mmdd = formatMmDd(now.toISOString());
+      let countToday = 0;
+      for (const r of records) {
+        const d = new Date(r.createdAt);
+        if (!isNaN(d.getTime())) {
+          const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+          if (k === dayKey) countToday++;
+        }
+      }
+      return `${mmdd}-${String(countToday + 1).padStart(4, '0')}`;
+    }
+
+    // Deterministic Sea Glass Palette (6 muted tints x 2 caps x 2 silhouettes = 24 cohesive styles)
+    const SEA_GLASS_THEMES = [
+      { name: '雾蓝', fill: '#e0f2fe', stroke: '#5b8fb9', water: '#7dd3fc', cork: '#b07d52', pillBg: '#eff8ff', pillBorder: '#bae6fd', pillText: '#0c4a6e', dot: '#38bdf8' },
+      { name: '海盐', fill: '#e6f4f1', stroke: '#5b8e84', water: '#99f6e4', cork: '#a67c52', pillBg: '#f0fdfa', pillBorder: '#99f6e4', pillText: '#134e4a', dot: '#2dd4bf' },
+      { name: '珍珠', fill: '#eef2f6', stroke: '#6c7c92', water: '#cbd5e1', cork: '#8d7b68', pillBg: '#f8fafc', pillBorder: '#cbd5e1', pillText: '#334155', dot: '#94a3b8' },
+      { name: '浅琥珀', fill: '#fef3e2', stroke: '#b08456', water: '#fde68a', cork: '#9c6644', pillBg: '#fffbeb', pillBorder: '#fde68a', pillText: '#78350f', dot: '#f59e0b' },
+      { name: '烟紫', fill: '#f2edf9', stroke: '#8172a1', water: '#ddd6fe', cork: '#8f7268', pillBg: '#f5f3ff', pillBorder: '#ddd6fe', pillText: '#4c1d95', dot: '#a78bfa' },
+      { name: '青瓷', fill: '#e8f3f4', stroke: '#59828c', water: '#a5f3fc', cork: '#9e7b5b', pillBg: '#ecfeff', pillBorder: '#a5f3fc', pillText: '#155e75', dot: '#22d3ee' }
+    ];
+
+    function simpleHash(str) {
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return h >>> 0;
+    }
+
+    function getBottleStyle(rec, unlocked = false) {
+      // Unlocked bottles strictly derive their unified sea-glass color & shape from the user's key
+      if (unlocked && currentKey) {
+        const h = simpleHash(currentKey);
+        return {
+          theme: SEA_GLASS_THEMES[h % SEA_GLASS_THEMES.length],
+          capStyle: (h >>> 4) % 2,
+          silhouette: (h >>> 6) % 2
+        };
+      }
+      // Locked bottles use a tasteful decorative sea-glass tint from public id+salt so the ocean looks alive on first glance
+      const seed = `${(rec && rec.id) || ''}:${((rec && rec.salt) || '').slice(0, 8)}`;
+      const h = simpleHash(seed);
+      return {
+        theme: SEA_GLASS_THEMES[h % SEA_GLASS_THEMES.length],
+        capStyle: (h >>> 4) % 2,
+        silhouette: (h >>> 6) % 2
+      };
+    }
+
+    // Strip ASCII control chars, zero-width chars, and RTL/Bidi override chars + NFC normalize + trim
+    const DANGEROUS_CHAR_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+
+    function sanitizePassphrase(raw) {
+      if (typeof raw !== 'string') return '';
+      return raw.normalize('NFC').replace(DANGEROUS_CHAR_RE, '').trim();
+    }
+
+    function sanitizeAuthor(raw) {
+      if (typeof raw !== 'string') return '匿名用户';
+      const cleaned = raw.normalize('NFC').replace(DANGEROUS_CHAR_RE, '').trim().slice(0, 24);
+      return cleaned || '匿名用户';
+    }
+
+    async function computeKeyBadge(key) {
+      if (!key) return null;
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+      const bytes = new Uint8Array(digest);
+      const h = simpleHash(key);
+      const theme = SEA_GLASS_THEMES[h % SEA_GLASS_THEMES.length];
+      const name = CODENAMES[bytes[0] % CODENAMES.length];
+      const hex = bytes[2].toString(16).toUpperCase().padStart(2, '0');
+      return { label: `${name}·${hex}（${theme.name}）`, color: theme.dot };
+    }
+
+    function packEncryptedPayload(text, author) {
+      return JSON.stringify({
+        v: 1,
+        author: sanitizeAuthor(author),
+        text
+      });
+    }
+
+    function unpackDecryptedPayload(rawText) {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed && typeof parsed === 'object' && typeof parsed.text === 'string') {
+          return {
+            text: parsed.text,
+            author: sanitizeAuthor(parsed.author)
+          };
+        }
+      } catch (e) {
+        // Legacy plain-text bottle without JSON envelope
+      }
+      return { text: rawText, author: '匿名用户' };
+    }
+    const BATCH_SIZE = 12;
+
+    // Fixed minimum horizontal gap between bottles in the same lane (prevents bottle/ID overlap)
+    const MIN_SLOT_GAP = 148;
+
+    // Parallax lane definitions: far (0), mid (1), near (2) — uniform speed per lane so bottles never overtake each other
+    const LANES = [
+      { topPx: 0,   scale: 0.82, speed: 16, opacity: 0.90 }, // far: smaller & slower
+      { topPx: 98,  scale: 0.94, speed: 24, opacity: 0.96 }, // mid
+      { topPx: 196, scale: 1.02, speed: 32, opacity: 1.0  }  // near: bigger & faster
+    ];
+
+    let currentKey = '';
+    let currentKeyBadge = null; // { label, color }
+    let records = [];               // raw encrypted records from cloud
+    let decryptCache = new Map();   // id -> { ok, text, reason } (cleared whenever key changes)
+    let shuffleBag = [];            // ordered queue of IDs for current mode (random/newest/oldest)
+    let bagCursor = 0;
+    let sortMode = 'random';        // 'random' | 'newest' | 'oldest'
+    let activeNodes = [];           // [{ slotId, laneIdx, x, speed, rec, el }]
+    let expandedCipherIds = new Set();
+    let activeBottomTab = 'notes';  // 'notes' | 'cloud'
+    let onlyDecrypted = false;
+    let timelineLimit = BATCH_SIZE;
+    let activeModalItem = null;
+    let pendingId = generateBottleId();
+    let toastTimer = null;
+
+    // Drift animation loop state
+    let rafId = null;
+    let lastFrameTime = 0;
+    let isPaused = false;
+    let isDeepSearching = false;
+    let deepSearchAbort = false;
+
+    // --- ID Generator (YYMM-XXXX) ---
+    function generateBottleId(date = new Date()) {
+      const yy = String(date.getFullYear()).slice(-2);
+      const mm = String(date.getMonth() + 1).padStart(2, '0');
+      const randBytes = crypto.getRandomValues(new Uint8Array(4));
+      let code = '';
+      for (let i = 0; i < 4; i++) {
+        code += ID_ALPHABET[randBytes[i] % ID_ALPHABET.length];
+      }
+      return `${yy}${mm}-${code}`;
+    }
+
+    // --- Fisher-Yates Shuffle ---
+    function shuffleArray(arr) {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+
+    function rebuildBag(avoidFirstId = null) {
+      if (records.length === 0) {
+        shuffleBag = [];
+        bagCursor = 0;
+        return;
+      }
+      if (sortMode === 'newest') {
+        shuffleBag = [...records]
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+          .map((r) => r.id);
+      } else if (sortMode === 'oldest') {
+        shuffleBag = [...records]
+          .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+          .map((r) => r.id);
+      } else {
+        shuffleBag = shuffleArray(records.map((r) => r.id));
+        if (avoidFirstId && shuffleBag.length > 1 && shuffleBag[0] === avoidFirstId) {
+          const last = shuffleBag.length - 1;
+          [shuffleBag[0], shuffleBag[last]] = [shuffleBag[last], shuffleBag[0]];
+        }
+      }
+      bagCursor = 0;
+    }
+
+    function drawNextFromBag(excludeSet = new Set()) {
+      if (records.length === 0) return null;
+      if (shuffleBag.length === 0) rebuildBag();
+
+      let tries = 0;
+      const maxTries = records.length * 2;
+      while (tries < maxTries) {
+        if (bagCursor >= shuffleBag.length) {
+          const prevLast = shuffleBag[shuffleBag.length - 1] || null;
+          rebuildBag(prevLast);
+        }
+        const candidateId = shuffleBag[bagCursor++];
+        tries++;
+        if (excludeSet.has(candidateId) && records.length > excludeSet.size) {
+          continue;
+        }
+        const rec = records.find((r) => r.id === candidateId);
+        if (rec) return rec;
+      }
+      return null;
+    }
+
+    // --- Cloud API Helpers ---
+    function setCloudStatus(state, text) {
+      const badge = document.getElementById('cloudStatusBadge');
+      const dot = document.getElementById('cloudStatusDot');
+      const label = document.getElementById('cloudStatusText');
+      label.textContent = text;
+      if (state === 'ok') {
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-medium';
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+      } else if (state === 'error') {
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium';
+        dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-medium';
+        dot.className = 'w-2 h-2 rounded-full bg-sky-500 animate-pulse';
+      }
+    }
+
+    async function fetchCloudBottles(showSuccessToast = false) {
+      setCloudStatus('loading', '同步中...');
+      const errorBanner = document.getElementById('cloudErrorBanner');
+      try {
+        const res = await fetch(`${API_BASE}/bottles`, {
+          method: 'GET',
+          headers: { Accept: 'application/json' }
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (!Array.isArray(data.bottles)) {
+          throw new Error('接口返回格式不匹配');
+        }
+        records = data.bottles;
+        rebuildDisplayIdMap();
+        setCloudStatus('ok', '已连接 Cloudflare D1');
+        errorBanner.classList.add('hidden');
+        rebuildBag();
+        await spawnBatchOnOcean();
+        await renderBottomViews();
+        if (showSuccessToast) showToast(`已同步 ${records.length} 个漂流瓶`);
+      } catch (err) {
+        setCloudStatus('error', '未连接云端');
+        errorBanner.classList.remove('hidden');
+        document.getElementById('cloudErrorText').textContent =
+          `连接 ${API_BASE}/bottles 失败（${err.message}）。请确认 Worker 代码已粘贴并部署完成后点击重试。`;
+        await spawnBatchOnOcean();
+        await renderBottomViews();
+      }
+    }
+
+    async function postCloudBottle(payload) {
+      const res = await fetch(`${API_BASE}/bottles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      return data.bottle;
+    }
+
+    // --- Web Crypto API + Cached Schrödinger Decryption ---
+    function bufToBase64(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binary);
+    }
+
+    function base64ToBuf(base64) {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes.buffer;
+    }
+
+    async function deriveAesKey(passphrase, saltBuf) {
+      const enc = new TextEncoder();
+      const baseKey = await crypto.subtle.importKey(
+        'raw',
+        enc.encode(passphrase),
+        'PBKDF2',
+        false,
+        ['deriveKey']
+      );
+      return crypto.subtle.deriveKey(
+        {
+          name: 'PBKDF2',
+          salt: saltBuf,
+          iterations: 100000,
+          hash: 'SHA-256'
+        },
+        baseKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+    }
+
+    async function encryptMessage(plaintext, passphrase) {
+      const enc = new TextEncoder();
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const key = await deriveAesKey(passphrase, salt);
+      const encrypted = await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv },
+        key,
+        enc.encode(plaintext)
+      );
+      return {
+        salt: bufToBase64(salt),
+        iv: bufToBase64(iv),
+        ciphertext: bufToBase64(encrypted)
+      };
+    }
+
+    async function decryptWithCache(rec) {
+      if (decryptCache.has(rec.id)) {
+        return decryptCache.get(rec.id);
+      }
+      if (!currentKey) {
+        const res = { ok: false, reason: 'locked' };
+        decryptCache.set(rec.id, res);
+        return res;
+      }
+      try {
+        const salt = base64ToBuf(rec.salt);
+        const iv = base64ToBuf(rec.iv);
+        const ciphertext = base64ToBuf(rec.ciphertext);
+        const key = await deriveAesKey(currentKey, salt);
+        const decrypted = await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv },
+          key,
+          ciphertext
+        );
+        const unpacked = unpackDecryptedPayload(new TextDecoder().decode(decrypted));
+        const res = { ok: true, text: unpacked.text, author: unpacked.author };
+        decryptCache.set(rec.id, res);
+        return res;
+      } catch (e) {
+        const res = { ok: false, reason: 'mismatch' };
+        decryptCache.set(rec.id, res);
+        return res;
+      }
+    }
+
+    // --- UI Helpers ---
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('opacity-0', 'pointer-events-none');
+      el.classList.add('opacity-100');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.remove('opacity-100');
+        el.classList.add('opacity-0', 'pointer-events-none');
+      }, 2400);
+    }
+
+    function formatTime(isoString) {
+      const d = new Date(isoString);
+      if (isNaN(d.getTime())) return isoString;
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(
+          () => showToast('已复制到剪贴板'),
+          () => fallbackCopy(text)
+        );
+      } else {
+        fallbackCopy(text);
+      }
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('已复制到剪贴板');
+      } catch (e) {
+        showToast('复制失败，请手动选中复制');
+      }
+      document.body.removeChild(ta);
+    }
+
+    function playTossAnimation() {
+      const overlay = document.getElementById('tossOverlay');
+      overlay.classList.remove('hidden');
+      const inner = overlay.firstElementChild;
+      inner.classList.remove('toss-anim');
+      void inner.offsetWidth;
+      inner.classList.add('toss-anim');
+      setTimeout(() => {
+        overlay.classList.add('hidden');
+      }, 880);
+    }
+
+    function bottleSvg(unlocked, rec) {
+      const { theme, capStyle, silhouette } = getBottleStyle(rec || {}, unlocked);
+      const bodyPath = silhouette === 0
+        ? 'M25 12h14v7l9 13v22a6 6 0 01-6 6H22a6 6 0 01-6-6V32l9-13v-7z'
+        : 'M26 11h12v11l7 8v24a6 6 0 01-6 6H25a6 6 0 01-6-6V30l7-8V11z';
+      const capColor = unlocked ? theme.cork : theme.stroke;
+      const capMarkup = capStyle === 0
+        ? `<rect x="26" y="4" width="12" height="8" rx="2" fill="${capColor}"/>`
+        : `<rect x="25" y="4" width="14" height="7" rx="2.5" fill="${capColor}"/><line x1="23" y1="15" x2="41" y2="15" stroke="${capColor}" stroke-width="2" stroke-linecap="round"/>`;
+      const strokeColor = unlocked ? theme.stroke : theme.stroke;
+      const bodyOpacity = unlocked ? '0.96' : '0.78';
+      const waterPath = silhouette === 0
+        ? 'M18 42c6-4 12 4 18 0s8 3 10 0v12a4 4 0 01-4 4H22a4 4 0 01-4-4V42z'
+        : 'M21 43c5-3 10 3 15 0s5 2 7 0v11a4 4 0 01-4 4H25a4 4 0 01-4-4V43z';
+
+      if (unlocked) {
+        return `
+          <svg class="w-14 h-14 drop-shadow-sm" viewBox="0 0 64 64" fill="none">
+            ${capMarkup}
+            <path d="${bodyPath}" fill="${theme.fill}" fill-opacity="${bodyOpacity}" stroke="${strokeColor}" stroke-width="2.1"/>
+            <path d="${waterPath}" fill="${theme.water}" fill-opacity="0.45"/>
+            <rect x="24" y="29" width="16" height="17" rx="2" transform="rotate(-5 32 37)" fill="#ffffff" stroke="${theme.dot}" stroke-width="1.5"/>
+            <line x1="27" y1="34" x2="36" y2="33" stroke="${theme.stroke}" stroke-width="1.4" stroke-linecap="round" opacity="0.75"/>
+            <line x1="27.5" y1="38.5" x2="35.5" y2="37.5" stroke="${theme.dot}" stroke-width="1.4" stroke-linecap="round" opacity="0.7"/>
+            <circle cx="48" cy="17" r="2.2" fill="#fbbf24"/>
+          </svg>
+        `;
+      }
+      return `
+        <svg class="w-14 h-14 opacity-70" viewBox="0 0 64 64" fill="none">
+          ${capMarkup}
+          <path d="${bodyPath}" fill="${theme.fill}" fill-opacity="${bodyOpacity}" stroke="${strokeColor}" stroke-width="1.8"/>
+          <path d="${waterPath}" fill="${theme.water}" fill-opacity="0.32"/>
+          <rect x="25" y="37" width="14" height="11" rx="2.5" fill="${theme.stroke}" fill-opacity="0.88"/>
+          <path d="M28 37v-3a4 4 0 018 0v3" stroke="${theme.stroke}" stroke-width="2" stroke-linecap="round" opacity="0.9"/>
+          <circle cx="32" cy="42.5" r="1.4" fill="#f8fafc"/>
+        </svg>
+      `;
+    }
+
+    // --- Modal Controls ---
+    function openBottleModal(rec, text, author = '匿名用户') {
+      const { theme } = getBottleStyle(rec, true);
+      activeModalItem = { rec, text, author };
+      const idEl = document.getElementById('modalBottleId');
+      idEl.textContent = `${getDisplayId(rec)} · ${theme.name}`;
+      idEl.style.backgroundColor = theme.pillBg;
+      idEl.style.borderColor = theme.pillBorder;
+      idEl.style.color = theme.pillText;
+      idEl.style.borderWidth = '1px';
+      document.getElementById('modalAuthor').textContent = author || '匿名用户';
+      const keyTag = document.getElementById('modalKeyTag');
+      if (currentKeyBadge) {
+        keyTag.textContent = currentKeyBadge.label;
+        keyTag.style.color = currentKeyBadge.color;
+        keyTag.classList.remove('hidden');
+      } else {
+        keyTag.classList.add('hidden');
+      }
+      document.getElementById('modalTime').textContent = formatTime(rec.createdAt);
+      document.getElementById('modalPlainText').textContent = text;
+      document.getElementById('modalCipherPre').textContent = JSON.stringify(rec, null, 2);
+      document.getElementById('modalCipherPre').classList.add('hidden');
+      document.getElementById('modalToggleCipherBtn').textContent = '查看原始密文 JSON';
+
+      const modal = document.getElementById('bottleModal');
+      modal.classList.remove('hidden');
+      const card = modal.firstElementChild;
+      card.classList.remove('paper-unfold');
+      void card.offsetWidth;
+      card.classList.add('paper-unfold');
+    }
+
+    function closeBottleModal() {
+      document.getElementById('bottleModal').classList.add('hidden');
+      activeModalItem = null;
+    }
+
+    // --- Parallax Drift Ocean Engine ---
+    function createNodeElement(rec, res, laneIdx, delaySec) {
+      const lane = LANES[laneIdx];
+      const { theme } = getBottleStyle(rec, !!(res && res.ok));
+      const wrapper = document.createElement('div');
+      wrapper.className = 'drift-node';
+      wrapper.style.top = `${lane.topPx}px`;
+      wrapper.style.opacity = String(lane.opacity);
+      wrapper.style.zIndex = res && res.ok ? '10' : '2';
+      wrapper.dataset.bottleId = rec.id;
+
+      if (res.ok) {
+        wrapper.innerHTML = `
+          <button
+            type="button"
+            data-action="open-bottle"
+            data-id="${escapeHtml(rec.id)}"
+            class="bottle-unlocked group flex flex-col items-center focus:outline-none"
+            title="点击拆封 ${escapeHtml(rec.id)}（${theme.name}）"
+          >
+            <div class="bottle-inner transition-transform duration-200" style="transform: scale(${lane.scale});">
+              <div class="bottle-bob bottle-halo rounded-full p-2 bg-white/65 backdrop-blur-sm border" style="border-color: ${theme.pillBorder}; animation-delay: ${delaySec}s;">
+                ${bottleSvg(true, rec)}
+              </div>
+            </div>
+            <span class="mt-1 inline-flex items-center gap-1 mono text-[10px] font-semibold px-2 py-0.5 rounded-full shadow-sm whitespace-nowrap border" style="background:${theme.pillBg}; border-color:${theme.pillBorder}; color:${theme.pillText};">
+              <span class="w-1.5 h-1.5 rounded-full" style="background:${theme.dot};"></span>
+              ${escapeHtml(getDisplayId(rec))}
+            </span>
+          </button>
+        `;
+      } else {
+        wrapper.innerHTML = `
+          <div
+            aria-disabled="true"
+            class="flex flex-col items-center select-none cursor-default"
+            title="已锁住（${theme.name}玻璃瓶）"
+          >
+            <div style="transform: scale(${lane.scale});">
+              <div class="bottle-bob rounded-full p-2 bg-white/35 border" style="border-color: ${theme.pillBorder}; animation-delay: ${delaySec}s;">
+                ${bottleSvg(false, rec)}
+              </div>
+            </div>
+            <span class="mt-1 inline-flex items-center gap-1 mono text-[10px] font-medium px-2 py-0.5 rounded-full bg-white/65 whitespace-nowrap border" style="border-color:${theme.pillBorder}; color:${theme.pillText}; opacity:0.82;">
+              <span class="w-1.5 h-1.5 rounded-full" style="background:${theme.dot}; opacity:0.8;"></span>
+              ${escapeHtml(getDisplayId(rec))}
+            </span>
+          </div>
+        `;
+      }
+      return wrapper;
+    }
+
+    function updateOceanHint() {
+      const unlockedOnScreen = activeNodes.filter((n) => {
+        const c = decryptCache.get(n.rec.id);
+        return c && c.ok;
+      }).length;
+      document.getElementById('seaHintText').textContent =
+        `本批可开 ${unlockedOnScreen} / ${activeNodes.length} · 全库 ${records.length}`;
+
+      const cachedCount = decryptCache.size;
+      const keyStatus = document.getElementById('keyStatusText');
+      const badgeChip = document.getElementById('keyBadgeChip');
+      if (!currentKey) {
+        keyStatus.textContent = records.length
+          ? `当前未输入密钥：海面上 ${activeNodes.length} 个瓶子均处于封存状态（全库共 ${records.length} 个）。`
+          : '输入你的密钥并点击「应用密钥」，即可加密扔出第一个漂流瓶。';
+        keyStatus.className = 'text-[11px] text-slate-500';
+        badgeChip.classList.add('hidden');
+      } else {
+        keyStatus.textContent =
+          `当前密钥已生效：本批点亮 ${unlockedOnScreen} 个 · 已缓存试解 ${cachedCount}/${records.length} 条。`;
+        keyStatus.className = 'text-[11px] text-emerald-700 font-medium';
+        if (currentKeyBadge) {
+          document.getElementById('keyBadgeDot').style.backgroundColor = currentKeyBadge.color;
+          document.getElementById('keyBadgeLabel').textContent = `特征 ${currentKeyBadge.label}`;
+          badgeChip.classList.remove('hidden');
+        }
+      }
+    }
+
+    function clearOceanNodes() {
+      const stage = document.getElementById('oceanStage');
+      stage.querySelectorAll('.drift-node').forEach((el) => el.remove());
+      activeNodes = [];
+    }
+
+    async function spawnBatchOnOcean() {
+      const stage = document.getElementById('oceanStage');
+      const empty = document.getElementById('oceanEmptyState');
+      clearOceanNodes();
+
+      if (records.length === 0) {
+        empty.classList.remove('hidden');
+        updateOceanHint();
+        return;
+      }
+      empty.classList.add('hidden');
+
+      const count = Math.min(BATCH_SIZE, records.length);
+      const selected = [];
+      const seen = new Set();
+      for (let i = 0; i < count; i++) {
+        const rec = drawNextFromBag(seen);
+        if (!rec) break;
+        seen.add(rec.id);
+        selected.push(rec);
+      }
+
+      // Schrödinger's decryption: decrypt ONLY this visible batch!
+      const results = await Promise.all(selected.map((rec) => decryptWithCache(rec)));
+      const stageWidth = stage.clientWidth || 760;
+
+      // Spread evenly across the 3 lanes with guaranteed MIN_SLOT_GAP and IDENTICAL speed per lane
+      const laneBuckets = [[], [], []];
+      selected.forEach((rec, i) => {
+        const laneIdx = i % LANES.length;
+        laneBuckets[laneIdx].push({ rec, res: results[i], i });
+      });
+
+      laneBuckets.forEach((bucket, laneIdx) => {
+        if (bucket.length === 0) return;
+        const lane = LANES[laneIdx];
+        const trackLen = Math.max(stageWidth + MIN_SLOT_GAP, bucket.length * MIN_SLOT_GAP);
+        const spacing = trackLen / bucket.length;
+        const lanePhase = laneIdx * 52; // stagger lanes horizontally so columns aren't aligned
+
+        bucket.forEach(({ rec, res, i }, posInLane) => {
+          const startX = 16 + posInLane * spacing + lanePhase;
+          const delaySec = ((i * 0.55) % 3.2).toFixed(2);
+          const el = createNodeElement(rec, res, laneIdx, delaySec);
+          el.style.transform = `translate3d(${startX}px, 0, 0)`;
+          stage.appendChild(el);
+
+          activeNodes.push({
+            rec,
+            laneIdx,
+            x: startX,
+            speed: lane.speed, // strictly equal inside same lane so bottles NEVER overtake
+            el,
+            swapping: false
+          });
+        });
+      });
+
+      updateOceanHint();
+      startDriftLoop();
+    }
+
+    async function refreshVisibleOceanEncryption() {
+      const stage = document.getElementById('oceanStage');
+      if (activeNodes.length === 0) {
+        updateOceanHint();
+        return;
+      }
+      const results = await Promise.all(activeNodes.map((n) => decryptWithCache(n.rec)));
+      activeNodes.forEach((node, idx) => {
+        const delaySec = ((idx * 0.6) % 3.2).toFixed(2);
+        const newEl = createNodeElement(node.rec, results[idx], node.laneIdx, delaySec);
+        newEl.style.transform = `translate3d(${node.x}px, 0, 0)`;
+        stage.replaceChild(newEl, node.el);
+        node.el = newEl;
+      });
+      updateOceanHint();
+    }
+
+    function getSafeSpawnX(laneIdx, excludeNode, stageWidth) {
+      let maxRight = stageWidth + 20;
+      for (const other of activeNodes) {
+        if (other !== excludeNode && other.laneIdx === laneIdx) {
+          if (other.x + MIN_SLOT_GAP > maxRight) {
+            maxRight = other.x + MIN_SLOT_GAP;
+          }
+        }
+      }
+      return maxRight;
+    }
+
+    async function swapOffscreenNode(node) {
+      if (node.swapping || records.length <= activeNodes.length) return;
+      node.swapping = true;
+      const stage = document.getElementById('oceanStage');
+      const stageWidth = stage.clientWidth || 760;
+      const currentIds = new Set(activeNodes.map((n) => n.rec.id));
+      const nextRec = drawNextFromBag(currentIds);
+      if (nextRec) {
+        const res = await decryptWithCache(nextRec);
+        const delaySec = (Math.random() * 2.5).toFixed(2);
+        const newEl = createNodeElement(nextRec, res, node.laneIdx, delaySec);
+        node.rec = nextRec;
+        node.x = getSafeSpawnX(node.laneIdx, node, stageWidth);
+        newEl.style.transform = `translate3d(${node.x}px, 0, 0)`;
+        if (node.el && node.el.parentNode === stage) {
+          stage.replaceChild(newEl, node.el);
+        }
+        node.el = newEl;
+        updateOceanHint();
+      }
+      node.swapping = false;
+    }
+
+    function driftTick(now) {
+      if (!lastFrameTime) lastFrameTime = now;
+      const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+      lastFrameTime = now;
+
+      if (!isPaused && activeNodes.length > 0) {
+        const stageWidth = document.getElementById('oceanStage').clientWidth || 760;
+        for (const node of activeNodes) {
+          node.x -= node.speed * dt;
+          if (node.x < -118) {
+            node.x = getSafeSpawnX(node.laneIdx, node, stageWidth);
+            if (records.length > activeNodes.length) {
+              swapOffscreenNode(node);
+            }
+          }
+          node.el.style.transform = `translate3d(${node.x.toFixed(1)}px, 0, 0)`;
+        }
+      }
+      rafId = requestAnimationFrame(driftTick);
+    }
+
+    function startDriftLoop() {
+      if (rafId) cancelAnimationFrame(rafId);
+      lastFrameTime = 0;
+      rafId = requestAnimationFrame(driftTick);
+    }
+
+    function setPaused(paused) {
+      isPaused = paused;
+      document.getElementById('oceanStage').classList.toggle('drift-paused', paused);
+      document.getElementById('pauseBadge').classList.toggle('opacity-100', paused);
+      document.getElementById('pauseBadge').classList.toggle('opacity-0', !paused);
+    }
+
+    // --- Deep Search (Early-stop across entire ocean) ---
+    async function runDeepSearch() {
+      const label = document.getElementById('deepSearchLabel');
+      if (isDeepSearching) {
+        deepSearchAbort = true;
+        return;
+      }
+      if (!currentKey) {
+        showToast('请先输入密钥，再进行全海域打捞');
+        document.getElementById('passphraseInput').focus();
+        return;
+      }
+      if (records.length === 0) {
+        showToast('海里还没有漂流瓶');
+        return;
+      }
+
+      isDeepSearching = true;
+      deepSearchAbort = false;
+      const order = shuffleArray(records);
+      let checked = 0;
+
+      try {
+        for (const rec of order) {
+          if (deepSearchAbort) {
+            showToast('已停止深海打捞');
+            break;
+          }
+          checked++;
+          label.textContent = `打捞中 ${checked}/${order.length}`;
+          const res = await decryptWithCache(rec);
+          if (res.ok) {
+            updateOceanHint();
+            openBottleModal(rec, res.text, res.author);
+            showToast(`已捞出 ${getDisplayId(rec)}（试探 ${checked} 个）`);
+            return;
+          }
+        }
+        if (!deepSearchAbort) {
+          updateOceanHint();
+          showToast(`已搜遍全部 ${order.length} 个瓶子，暂未找到当前密钥可开的`);
+        }
+      } finally {
+        isDeepSearching = false;
+        deepSearchAbort = false;
+        label.textContent = '全海域打捞';
+        renderBottomViews();
+      }
+    }
+
+    // --- Render Bottom Views (Timeline + Raw JSON) ---
+    async function renderBottomViews() {
+      document.getElementById('nextIdPreview').textContent = getNextDisplayIdPreview();
+      document.getElementById('timelineCountBadge').textContent = String(records.length);
+      document.getElementById('rawJsonPre').textContent = JSON.stringify(records, null, 2);
+
+      const notesView = document.getElementById('notesView');
+      const cloudView = document.getElementById('cloudView');
+      const filterWrap = document.getElementById('notesFilterWrap');
+      const loadMoreWrap = document.getElementById('timelineLoadMoreWrap');
+
+      const activeTabCls = 'px-3.5 py-1.5 rounded-lg text-xs font-medium bg-white text-slate-900 shadow-sm transition';
+      const idleTabCls = 'px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition';
+
+      document.getElementById('tabNotes').className = activeBottomTab === 'notes' ? activeTabCls : idleTabCls;
+      document.getElementById('tabCloud').className = activeBottomTab === 'cloud' ? activeTabCls : idleTabCls;
+
+      notesView.classList.toggle('hidden', activeBottomTab !== 'notes');
+      filterWrap.classList.toggle('hidden', activeBottomTab !== 'notes');
+      cloudView.classList.toggle('hidden', activeBottomTab !== 'cloud');
+
+      if (activeBottomTab !== 'notes') {
+        loadMoreWrap.classList.add('hidden');
+        return;
+      }
+
+      const sorted = [...records].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+      if (onlyDecrypted) {
+        // Only show records already known to be decrypted in memory cache
+        const unlockedItems = sorted
+          .map((rec) => ({ rec, res: decryptCache.get(rec.id) }))
+          .filter((item) => item.res && item.res.ok);
+
+        loadMoreWrap.classList.add('hidden');
+        if (unlockedItems.length === 0) {
+          notesView.innerHTML = `
+            <div class="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center">
+              <p class="text-sm font-medium text-slate-700 mb-1">当前缓存里还没有已解密的瓶子</p>
+              <p class="text-xs text-slate-400 mb-3">输入密钥点「应用密钥」，或点海面上的「全海域打捞」即可发现更多。</p>
+              <button type="button" data-action="show-all" class="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition">关闭筛选，查看全部</button>
+            </div>
+          `;
+          return;
+        }
+        notesView.innerHTML = unlockedItems.map(({ rec, res }) => renderTimelineCard(rec, res)).join('');
+        return;
+      }
+
+      // Lazy slice decryption for timeline
+      const slice = sorted.slice(0, timelineLimit);
+      const hasMore = sorted.length > timelineLimit;
+      loadMoreWrap.classList.toggle('hidden', !hasMore);
+      if (hasMore) {
+        document.getElementById('timelineLoadMoreBtn').textContent =
+          `加载并解密下一批（已显示 ${slice.length} / 共 ${sorted.length}）`;
+      }
+
+      if (slice.length === 0) {
+        notesView.innerHTML = `
+          <div class="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center">
+            <p class="text-sm font-medium text-slate-700 mb-1">暂时还没有漂流瓶</p>
+            <p class="text-xs text-slate-400">扔出第一个漂流瓶后，它会同时出现在海面和时间线里。</p>
+          </div>
+        `;
+        return;
+      }
+
+      const results = await Promise.all(slice.map((rec) => decryptWithCache(rec)));
+      notesView.innerHTML = slice.map((rec, idx) => renderTimelineCard(rec, results[idx])).join('');
+      updateOceanHint();
+    }
+
+    function renderTimelineCard(rec, res) {
+      const { theme } = getBottleStyle(rec, !!(res && res.ok));
+      const isExpanded = expandedCipherIds.has(rec.id);
+      const cipherJson = escapeHtml(JSON.stringify(rec, null, 2));
+      return `
+        <article class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm fade-in">
+          <div class="flex items-start justify-between gap-3 mb-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="inline-flex items-center gap-1.5 mono text-xs font-semibold px-2 py-0.5 rounded-full border" style="background:${theme.pillBg}; border-color:${theme.pillBorder}; color:${theme.pillText};">
+                <span class="w-1.5 h-1.5 rounded-full" style="background:${theme.dot};"></span>
+                ${escapeHtml(getDisplayId(rec))}
+              </span>
+              <time class="mono text-xs font-medium text-slate-500">${escapeHtml(formatTime(rec.createdAt))}</time>
+              ${
+                res && res.ok
+                  ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-medium">已解密 · ${escapeHtml(res.author || '匿名用户')}</span>`
+                  : '<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[11px] font-medium">已锁</span>'
+              }
+            </div>
+            <button
+              type="button"
+              data-action="toggle-cipher"
+              data-id="${escapeHtml(rec.id)}"
+              class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition shrink-0"
+            >
+              ${isExpanded ? '收起密文' : '查看密文'}
+            </button>
+          </div>
+          ${
+            res && res.ok
+              ? `<p class="text-sm text-slate-900 leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(res.text)}</p>`
+              : `<div class="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2 text-xs text-slate-500 flex items-center gap-2">
+                   <svg class="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                   </svg>
+                   <span>${res && res.reason === 'locked' ? '请输入密钥以解密查看内容。' : '当前密钥无法打开这个瓶子。'}</span>
+                 </div>`
+          }
+          ${
+            isExpanded
+              ? `<div class="mt-3 pt-3 border-t border-slate-100">
+                   <div class="flex items-center justify-between mb-1.5">
+                     <span class="text-[11px] font-medium text-slate-500">云端保存的密文对象</span>
+                     <button type="button" data-action="copy-one" data-id="${escapeHtml(rec.id)}" class="text-[11px] text-sky-600 hover:text-sky-800 font-medium">复制单条</button>
+                   </div>
+                   <pre class="mono text-[11px] leading-relaxed bg-slate-900 text-emerald-300 rounded-xl p-3 overflow-x-auto whitespace-pre-wrap break-all">${cipherJson}</pre>
+                 </div>`
+              : ''
+          }
+        </article>
+      `;
+    }
+
+    // --- Event Listeners ---
+    document.getElementById('refreshBtn').addEventListener('click', () => fetchCloudBottles(true));
+    document.getElementById('retryFetchBtn').addEventListener('click', () => fetchCloudBottles(true));
+
+    // Pause drift on mouse hover or touch hold
+    const seaView = document.getElementById('seaView');
+    seaView.addEventListener('mouseenter', () => setPaused(true));
+    seaView.addEventListener('mouseleave', () => setPaused(false));
+    seaView.addEventListener('touchstart', () => setPaused(true), { passive: true });
+    seaView.addEventListener('touchend', () => setPaused(false), { passive: true });
+
+    // Sort mode toggle
+    document.querySelectorAll('.sort-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        sortMode = btn.dataset.sort;
+        document.querySelectorAll('.sort-btn').forEach((b) => {
+          const active = b.dataset.sort === sortMode;
+          b.className = active
+            ? 'sort-btn px-2.5 py-1 rounded-full font-medium bg-sky-600 text-white transition'
+            : 'sort-btn px-2.5 py-1 rounded-full font-medium text-slate-600 hover:text-slate-900 transition';
+        });
+        rebuildBag();
+        await spawnBatchOnOcean();
+        showToast(sortMode === 'random' ? '已切换为随机漂流（洗牌袋）' : sortMode === 'newest' ? '已切换为最新优先' : '已切换为最早优先');
+      });
+    });
+
+    document.getElementById('nextBatchBtn').addEventListener('click', async () => {
+      if (records.length <= BATCH_SIZE) {
+        await spawnBatchOnOcean();
+        showToast('当前已展示全部漂流瓶');
+        return;
+      }
+      await spawnBatchOnOcean();
+      showToast('已切换下一批海域');
+    });
+
+    document.getElementById('randomFishBtn').addEventListener('click', () => {
+      const openable = activeNodes.filter((n) => {
+        const c = decryptCache.get(n.rec.id);
+        return c && c.ok;
+      });
+      if (openable.length === 0) {
+        showToast(currentKey ? '当前海面没有可开瓶子，试试「全海域打捞」' : '请先输入密钥');
+        return;
+      }
+      const picked = openable[Math.floor(Math.random() * openable.length)];
+      const cached = decryptCache.get(picked.rec.id);
+      openBottleModal(picked.rec, cached.text, cached.author);
+    });
+
+    document.getElementById('deepSearchBtn').addEventListener('click', runDeepSearch);
+
+    document.getElementById('oceanStage').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action="open-bottle"]');
+      if (!btn) return;
+      const id = btn.dataset.id;
+      const rec = records.find((r) => r.id === id);
+      const cached = decryptCache.get(id);
+      if (rec && cached && cached.ok) {
+        openBottleModal(rec, cached.text, cached.author);
+      }
+    });
+
+    document.getElementById('toggleKeyBtn').addEventListener('click', () => {
+      const input = document.getElementById('passphraseInput');
+      const btn = document.getElementById('toggleKeyBtn');
+      if (input.type === 'password') {
+        input.type = 'text';
+        btn.textContent = '隐藏';
+      } else {
+        input.type = 'password';
+        btn.textContent = '显示';
+      }
+    });
+
+    async function applyKey(rawKey) {
+      const cleaned = sanitizePassphrase(rawKey);
+      const wasSanitized = rawKey !== cleaned && rawKey.length > 0;
+      document.getElementById('passphraseInput').value = cleaned;
+      currentKey = cleaned;
+      currentKeyBadge = await computeKeyBadge(currentKey);
+      decryptCache.clear(); // Key changed -> clear Schrödinger cache
+      await refreshVisibleOceanEncryption();
+      await renderBottomViews();
+      if (!currentKey) {
+        showToast('已锁定所有瓶子');
+      } else if (wasSanitized) {
+        showToast(`已自动清洗首尾空格或不可见字符（${currentKeyBadge.label}）`);
+      } else {
+        showToast(`已应用密钥（特征 ${currentKeyBadge.label}）`);
+      }
+    }
+
+    document.getElementById('unlockBtn').addEventListener('click', () => {
+      applyKey(document.getElementById('passphraseInput').value);
+    });
+
+    document.getElementById('clearKeyBtn').addEventListener('click', () => {
+      document.getElementById('passphraseInput').value = '';
+      applyKey('');
+    });
+
+    document.getElementById('passphraseInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyKey(e.target.value);
+      }
+    });
+
+    document.getElementById('messageInput').addEventListener('input', (e) => {
+      document.getElementById('charCount').textContent = `${e.target.value.length} 字`;
+    });
+
+    document.getElementById('noteForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('messageInput');
+      const authorInput = document.getElementById('authorInput');
+      const text = input.value.trim();
+      const author = sanitizeAuthor(authorInput.value);
+      const rawKey = document.getElementById('passphraseInput').value;
+      const keyVal = sanitizePassphrase(rawKey);
+      document.getElementById('passphraseInput').value = keyVal;
+
+      if (!keyVal) {
+        showToast('请先输入你的加密密钥');
+        document.getElementById('passphraseInput').focus();
+        return;
+      }
+      if (!text) {
+        showToast('写点内容再扔出去吧');
+        input.focus();
+        return;
+      }
+
+      const btn = document.getElementById('submitBtn');
+      btn.disabled = true;
+      btn.classList.add('opacity-70');
+      try {
+        if (keyVal !== currentKey) {
+          currentKey = keyVal;
+          currentKeyBadge = await computeKeyBadge(currentKey);
+          decryptCache.clear();
+        }
+        const payloadText = packEncryptedPayload(text, author);
+        const encrypted = await encryptMessage(payloadText, currentKey);
+        const saved = await postCloudBottle({
+          id: pendingId,
+          salt: encrypted.salt,
+          iv: encrypted.iv,
+          ciphertext: encrypted.ciphertext
+        });
+        records.push(saved);
+        rebuildDisplayIdMap();
+        decryptCache.set(saved.id, { ok: true, text, author });
+        pendingId = generateBottleId();
+        input.value = '';
+        document.getElementById('charCount').textContent = '0 字';
+        setCloudStatus('ok', '已连接 Cloudflare D1');
+        document.getElementById('cloudErrorBanner').classList.add('hidden');
+        playTossAnimation();
+        if (activeNodes.length < BATCH_SIZE) {
+          const stage = document.getElementById('oceanStage');
+          document.getElementById('oceanEmptyState').classList.add('hidden');
+          const laneIdx = activeNodes.length % LANES.length;
+          const stageWidth = stage.clientWidth || 760;
+          const startX = Math.max(stageWidth * 0.55, getSafeSpawnX(laneIdx, null, stageWidth) - 40);
+          const el = createNodeElement(saved, { ok: true, text, author }, laneIdx, '0.1');
+          el.style.transform = `translate3d(${startX}px, 0, 0)`;
+          stage.appendChild(el);
+          activeNodes.push({ rec: saved, laneIdx, x: startX, speed: LANES[laneIdx].speed, el, swapping: false });
+          startDriftLoop();
+          updateOceanHint();
+        } else {
+          shuffleBag.splice(bagCursor, 0, saved.id);
+        }
+        await renderBottomViews();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        showToast(`${getDisplayId(saved)} 已加密并抛入云端海面`);
+      } catch (err) {
+        showToast(`上传失败：${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.classList.remove('opacity-70');
+      }
+    });
+
+    document.getElementById('notesView').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const id = btn.dataset.id;
+      if (action === 'toggle-cipher') {
+        if (expandedCipherIds.has(id)) {
+          expandedCipherIds.delete(id);
+        } else {
+          expandedCipherIds.add(id);
+        }
+        renderBottomViews();
+      } else if (action === 'show-all') {
+        onlyDecrypted = false;
+        document.getElementById('onlyDecryptedToggle').checked = false;
+        renderBottomViews();
+      } else if (action === 'copy-one') {
+        const rec = records.find((r) => r.id === id);
+        if (rec) copyText(JSON.stringify(rec, null, 2));
+      }
+    });
+
+    document.getElementById('timelineLoadMoreBtn').addEventListener('click', () => {
+      timelineLimit += BATCH_SIZE;
+      renderBottomViews();
+    });
+
+    document.getElementById('tabNotes').addEventListener('click', () => {
+      activeBottomTab = 'notes';
+      renderBottomViews();
+    });
+    document.getElementById('tabCloud').addEventListener('click', () => {
+      activeBottomTab = 'cloud';
+      renderBottomViews();
+    });
+    document.getElementById('onlyDecryptedToggle').addEventListener('change', (e) => {
+      onlyDecrypted = e.target.checked;
+      renderBottomViews();
+    });
+    document.getElementById('copyJsonBtn').addEventListener('click', () => {
+      copyText(JSON.stringify(records, null, 2));
+    });
+
+    // Modal events
+    document.getElementById('closeModalBtn').addEventListener('click', closeBottleModal);
+    document.getElementById('modalPutBackBtn').addEventListener('click', closeBottleModal);
+    document.getElementById('bottleModal').addEventListener('click', (e) => {
+      if (e.target.id === 'bottleModal') closeBottleModal();
+    });
+    document.getElementById('modalToggleCipherBtn').addEventListener('click', () => {
+      const pre = document.getElementById('modalCipherPre');
+      const btn = document.getElementById('modalToggleCipherBtn');
+      const hidden = pre.classList.toggle('hidden');
+      btn.textContent = hidden ? '查看原始密文 JSON' : '收起原始密文 JSON';
+    });
+    document.getElementById('modalCopyBtn').addEventListener('click', () => {
+      if (activeModalItem) copyText(activeModalItem.text);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeBottleModal();
+    });
+
+    // --- Init ---
+    (async function init() {
+      document.getElementById('nextIdPreview').textContent = getNextDisplayIdPreview();
+      await renderBottomViews();
+      await fetchCloudBottles(false);
+    })();
+  </script>
+</body>
+</html>
